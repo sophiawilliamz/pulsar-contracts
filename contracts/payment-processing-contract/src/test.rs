@@ -1795,6 +1795,37 @@ fn test_process_subscription_payment_before_interval_fails() {
     );
 }
 
+// SC-043: subscription interval guard must use strict greater-than so that
+// execution at exactly next_payment_at is rejected, preventing a potential
+// double-charge when minor Stellar timestamp drift lands a ledger close_time
+// right on the boundary.
+#[test]
+fn test_subscription_payment_boundary_rejected() {
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let token = create_token(&env, &admin);
+    client.set_admin(&admins(&env, &admin), &1);
+    client.register_merchant(&merchant, &str(&env, "Store"), &str(&env, "desc"), &str(&env, "c@c.com"), &MerchantCategory::Retail, &None);
+    mint(&env, &token, &payer, 5000);
+    let sub_id = bytes(&env, "SUB_BOUNDARY");
+    // first_payment_at = 1000; interval = 3600
+    client.create_subscription(&payer, &sub_id, &merchant, &token, &500_i128, &3600_u64, &1000_u64, &1000_i128);
+
+    // At exactly next_payment_at (1000) — must be rejected (boundary case)
+    env.ledger().with_mut(|l| l.timestamp = 1000);
+    assert_eq!(
+        client.try_process_subscription_payment(&payer, &sub_id, &bytes(&env, "ORD_BOUNDARY_1")),
+        Err(Ok(PaymentError::InvalidInput)),
+        "payment at exact boundary should be rejected"
+    );
+
+    // One second past next_payment_at (1001) — must succeed
+    env.ledger().with_mut(|l| l.timestamp = 1001);
+    client.process_subscription_payment(&payer, &sub_id, &bytes(&env, "ORD_BOUNDARY_2"));
+}
+
 #[test]
 fn test_process_subscription_payment_cancelled_fails() {
     let (env, client) = setup();

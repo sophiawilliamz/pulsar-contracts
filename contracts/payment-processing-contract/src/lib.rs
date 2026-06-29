@@ -399,7 +399,10 @@ impl PaymentContract {
             return Err(PaymentError::SubscriptionAlreadyCancelled);
         }
         let now = env.ledger().timestamp();
-        if now < subscription.next_payment_at {
+        // Timing semantics: require strictly past the scheduled time to avoid
+        // double-charging at the exact boundary due to minor Stellar timestamp
+        // drift. A payment is only valid when now is strictly after next_payment_at.
+        if now <= subscription.next_payment_at {
             return Err(PaymentError::InvalidInput);
         }
         if storage::get_payment(&env, &order_id).is_some() {
